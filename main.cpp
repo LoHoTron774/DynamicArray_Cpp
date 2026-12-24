@@ -1,5 +1,6 @@
 #include "dynamic_array.h"
 
+#include <chrono>
 #include <cstddef>
 #include <iostream>
 #include <stdexcept>
@@ -21,6 +22,14 @@ void print(const char* title, const DynamicArray& array) {
         std::cout << (i > 0 ? ", " : "") << array[i];
     }
     std::cout << "] размер=" << array.size() << " вместимость=" << array.capacity() << "\n";
+}
+
+void print(const char* title, const ImmutableArray& array) {
+    std::cout << title << ": [";
+    for (std::size_t i = 0; i < array.size(); ++i) {
+        std::cout << (i > 0 ? ", " : "") << *array.get(i);
+    }
+    std::cout << "] размер=" << array.size() << " ссылок на блок=" << array.useCount() << "\n";
 }
 
 long long sumOf(const DynamicArray& array) {
@@ -152,5 +161,89 @@ int main() {
     const DynamicArray constant = original;
     std::cout << "sumOf(const&) = " << sumOf(constant) << "\n";
     std::cout << "constant[2] = " << constant[2] << "\n";
+
+    std::cout << "\n=== 11. Неизменяемый массив: пустой и границы ===\n";
+    const ImmutableArray none;
+    print("пустой", none);
+    std::cout << "get(0).has_value() = " << none.get(0).has_value() << "\n";
+    try {
+        none.erase(0);
+    } catch (const std::out_of_range& e) {
+        std::cout << e.what() << "\n";
+    }
+    const ImmutableArray one = none.push_back(7);
+    const ImmutableArray removed = one.erase(0);
+    print("один элемент", one);
+    print("после удаления", removed);
+    try {
+        removed.erase(0);
+    } catch (const std::out_of_range& e) {
+        std::cout << "повторное удаление: " << e.what() << "\n";
+    }
+    try {
+        one.insert(2, 1);
+    } catch (const std::out_of_range& e) {
+        std::cout << e.what() << "\n";
+    }
+    try {
+        one.set(1, 1);
+    } catch (const std::out_of_range& e) {
+        std::cout << e.what() << "\n";
+    }
+
+    std::cout << "\n=== 12. Прежние версии не меняются ===\n";
+    const ImmutableArray base(original);
+    const ImmutableArray appended = base.push_back(6);
+    const ImmutableArray inserted = base.insert(0, 0);
+    const ImmutableArray erased = base.erase(2);
+    const ImmutableArray changed = base.set(0, 100);
+    print("base     ", base);
+    print("push_back", appended);
+    print("insert   ", inserted);
+    print("erase    ", erased);
+    print("set      ", changed);
+
+    std::cout << "\n=== 13. Разделение блока ===\n";
+    const std::size_t copiesBefore = ImmutableArray::blockCopies();
+    const ImmutableArray first = base;
+    const ImmutableArray second = base;
+    std::cout << "first и second разделяют блок: " << first.sharesStorageWith(second) << "\n";
+    std::cout << "ссылок на блок: " << base.useCount() << "\n";
+    std::cout << "скопировано блоков: " << ImmutableArray::blockCopies() - copiesBefore << "\n";
+    const ImmutableArray modified = second.set(1, -2);
+    std::cout << "после set скопировано блоков: " << ImmutableArray::blockCopies() - copiesBefore << "\n";
+    std::cout << "first и modified разделяют блок: " << first.sharesStorageWith(modified) << "\n";
+    print("first   ", first);
+    print("modified", modified);
+
+    std::cout << "\n=== 14. Преобразование, фильтрация, свёртка ===\n";
+    print("квадраты", base.map([](int x) { return x * x; }));
+    print("чётные  ", base.filter([](int x) { return x % 2 == 0; }));
+    std::cout << "сумма = " << base.reduce(0, [](long long acc, int x) { return acc + x; }) << "\n";
+    print("base    ", base);
+
+    std::cout << "\n=== 15. Замер: 1000 добавлений ===\n";
+    constexpr int additions = 1000;
+    using Clock = std::chrono::steady_clock;
+    using Microseconds = std::chrono::duration<double, std::micro>;
+
+    const auto mutableStart = Clock::now();
+    DynamicArray mutableArray;
+    for (int i = 0; i < additions; ++i) {
+        mutableArray.push_back(i);
+    }
+    const Microseconds mutableTime = Clock::now() - mutableStart;
+
+    const std::size_t copiesStart = ImmutableArray::blockCopies();
+    const auto immutableStart = Clock::now();
+    ImmutableArray immutableArray;
+    for (int i = 0; i < additions; ++i) {
+        immutableArray = immutableArray.push_back(i);
+    }
+    const Microseconds immutableTime = Clock::now() - immutableStart;
+
+    std::cout << "изменяемая:   " << mutableTime.count() << " мкс, размер=" << mutableArray.size() << "\n";
+    std::cout << "неизменяемая: " << immutableTime.count() << " мкс, размер=" << immutableArray.size()
+              << ", скопировано блоков=" << ImmutableArray::blockCopies() - copiesStart << "\n";
     return 0;
 }
